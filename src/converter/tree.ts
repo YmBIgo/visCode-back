@@ -1,4 +1,4 @@
-import { convertString } from "../utils/values.js";
+import { convertNumber, convertString } from "../utils/values.js";
 
 export type Tree = {
   id: string;
@@ -35,6 +35,15 @@ export function convertToSimpleTree(data: any): SimpleTree {
     description: convertString(data.description),
     files: (data.files || []).map(convertString),
     children: (data.children || []).map(convertToSimpleTree)
+  };
+}
+
+export function convertToSimpleTreeWithoutFiles(data: any): SimpleTree {
+  return {
+    id: convertString(data.id) || crypto.randomUUID(),
+    name: convertString(data.name),
+    description: convertString(data.description),
+    children: (data.children || []).map(convertToSimpleTreeWithoutFiles)
   };
 }
 
@@ -158,5 +167,25 @@ export function convertToFeatureAnalysisResult(data: any): FeatureAnalysisResult
       impact: convertString(item.impact),
       files: (item.files || []).map(convertString)
     }))
+  };
+}
+
+export type GroupResult = {
+  id: string;
+  name: string;
+  description: string;
+  startIndex: number;
+  endIndex: number;
+  children: string[];
+}
+
+export function convertToGroupResult(data: any): GroupResult {
+  return {
+    id: convertString(data.id) || crypto.randomUUID(),
+    name: convertString(data.name),
+    description: convertString(data.description),
+    startIndex: convertNumber(data.startIndex),
+    endIndex: convertNumber(data.endIndex),
+    children: (data.children || []).map(convertString)
   };
 }

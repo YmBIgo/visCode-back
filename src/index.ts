@@ -1,11 +1,13 @@
 import fs from "fs/promises";
 
-import { convertToFeatureAnalysisResult, convertToSimpleTree, mergeTree, type Tree } from "./converter/tree.js";
+import { convertToFeatureAnalysisResult, convertToSimpleTree, mergeTree, type GroupResult, type Tree } from "./converter/tree.js";
 import { openAIClient } from "./llm/openai.js";
-import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
+import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
+import { convertNumber, convertString } from "./utils/values.js";
 
-const MAX_COMMITS_TO_PROCESS = 3;
+const MAX_COMMITS_TO_PROCESS = 16;
+const HISTORY_SPLIT_COUNT = 8;
 
 async function main(gitPath: string, owner: string, repo: string) {
   const commitHistory = (await getCommitHistory(gitPath)).reverse();
@@ -30,6 +32,7 @@ async function main(gitPath: string, owner: string, repo: string) {
     children: []
   };
   let depth = 0;
+  let history = [];
   console.log("Start processing commits for repository:", repo)
   for (const commit of commitHistory.slice(0, MAX_COMMITS_TO_PROCESS)) {
     if (!commit || !commit.sha) {
@@ -82,9 +85,58 @@ ${JSON.stringify(q1, null, 2)}`
       return;
     }
     console.log("Finished processing commit:", commit.sha, "at depth:", depth);
+    history.push({
+      commit: commit.sha,
+      functionGraph: JSON.parse(JSON.stringify(functionGraph))
+    });
     await fs.writeFile(`${outputFilePath}/functionGraph_${depth}.json`, JSON.stringify(functionGraph, null, 2));
     depth++;
   }
+  let SplittedHistory = [];
+  for (let i = 0; i < history.length; i += Math.ceil(history.length / HISTORY_SPLIT_COUNT)) {
+    SplittedHistory.push(history.slice(i, i + Math.ceil(history.length / HISTORY_SPLIT_COUNT)));
+  }
+  let groups: GroupResult[] = [];
+  const latestGroup: GroupResult = {
+    id: crypto.randomUUID(),
+    name: "",
+    description: "",
+    startIndex: 0,
+    endIndex: 0,
+    children: []
+  };
+  for (let i = 0; i < SplittedHistory.length; i++) {
+    const currentHistory = SplittedHistory[i];
+    const prompt = `## 既存の最新の開発履歴グループ
+${JSON.stringify(latestGroup, null, 2)}
+## 現在のコミット履歴
+${JSON.stringify(currentHistory, null, 2)}`
+    const q3String = await openAIClient.getResponse(
+      prompt,
+      SPLIT_FEATURE_TREE_PROMPT(repo),
+      false
+    );
+    try {
+      const q3 = JSON.parse(q3String);
+      const latestq3 = q3[q3.length - 1];
+      const firstq3 = q3[0];
+      if (firstq3.name === latestGroup.name) {
+        groups = [...groups, ...q3.slice(1)]
+      } else {
+        groups = [...groups, ...q3];
+      }
+      latestGroup.id = convertString(latestq3.id) || crypto.randomUUID();
+      latestGroup.name = convertString(latestq3.name);
+      latestGroup.description = convertString(latestq3.description);
+      latestGroup.startIndex = convertNumber(latestq3.startIndex);
+      latestGroup.endIndex = convertNumber(latestq3.endIndex);
+      latestGroup.children = (latestq3.children || []).map(convertString);
+    } catch (error) {
+      console.error("Failed to parse AI response for grouping:", error);
+      return;
+    }
+  }
+  await fs.writeFile(`${outputFilePath}/groups.json`, JSON.stringify(groups, null, 2));
   console.log("Finished processing all commits for repository:", repo);
 }
 
