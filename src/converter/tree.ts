@@ -1,0 +1,162 @@
+import { convertString } from "../utils/values.js";
+
+export type Tree = {
+  id: string;
+  name: string;
+  description: string;
+  files: string[];
+  shas: string[];
+  children: Tree[];
+}
+
+export type SimpleTree = {
+  id: string;
+  name: string;
+  description: string;
+  files?: string[];
+  children: SimpleTree[];
+}
+
+export function convertToTree(data: any): Tree {
+  return {
+    id: convertString(data.id) || crypto.randomUUID(),
+    name: convertString(data.name),
+    description: convertString(data.description),
+    files: data.files.map(convertString) || [],
+    shas: data.shas.map(convertString) || [],
+    children: (data.children || []).map(convertToTree)
+  };
+}
+
+export function convertToSimpleTree(data: any): SimpleTree {
+  return {
+    id: convertString(data.id) || crypto.randomUUID(),
+    name: convertString(data.name),
+    description: convertString(data.description),
+    files: (data.files || []).map(convertString),
+    children: (data.children || []).map(convertToSimpleTree)
+  };
+}
+
+export const mergeTree = (
+  simpleTree: SimpleTree,
+  currentTree: Tree | null,
+  files: string[],
+  sha: string,
+): Tree => {
+  const fileSet = new Set(files);
+  const nodeMap = new Map<string, Tree>();
+
+  const indexTree = (tree: Tree): void => {
+    nodeMap.set(tree.id, tree);
+    tree.children.forEach(indexTree);
+  };
+
+  if (currentTree) {
+    indexTree(currentTree);
+  }
+
+  const merge = (node: SimpleTree): Tree => {
+    const previous = nodeMap.get(node.id);
+
+    // 現在のコミットで新たに関連付けられたファイル
+    const addedFiles = (node.files ?? []).filter(
+      file => fileSet.has(file),
+    );
+
+    // 既存のファイル情報を継承する
+    const nextFiles = [
+      ...new Set([
+        ...(previous?.files ?? []),
+        ...addedFiles,
+      ]),
+    ].sort();
+
+    const children = node.children.map(merge);
+
+    // 関連ファイルが現在のコミットで変更されたか
+    const filesChanged = nextFiles.some(
+      file => fileSet.has(file),
+    );
+
+    const childrenChanged = children.some(
+      child => child.shas.includes(sha),
+    );
+    // ノード自体の変更を検出する
+    const changed =
+      !previous ||
+      previous.name !== node.name ||
+      previous.description !== node.description ||
+      filesChanged ||
+      childrenChanged ||
+      JSON.stringify([...previous.files].sort()) !==
+        JSON.stringify(nextFiles) ||
+      JSON.stringify(previous.children.map(c => c.id)) !==
+        JSON.stringify(children.map(c => c.id));
+
+    // 既存のコミット履歴を継承する
+    const shas = [
+      ...new Set([
+        ...(previous?.shas ?? []),
+        ...(changed ? [sha] : []),
+      ]),
+    ];
+
+    return {
+      id: node.id,
+      name: node.name,
+      description: node.description,
+      files: nextFiles,
+      shas,
+      children,
+    };
+  };
+
+  return merge(simpleTree);
+};
+
+export type FeatureAnalysisResult = {
+  added: {
+    name: string;
+    description: string;
+    files: string[];
+  }[];
+  modified: {
+    name: string;
+    description: string;
+    before: string;
+    after: string;
+    impact: string;
+    files: string[];
+  }[];
+  removed: {
+    name: string;
+    description: string;
+    impact: string;
+    files: string[];
+  }[];
+};
+
+export function convertToFeatureAnalysisResult(data: any): FeatureAnalysisResult {
+  return {
+    added: (data.added || []).map((item: any) => ({
+      name: convertString(item.name),
+      description: convertString(item.description),
+      files: (item.files || []).map(convertString)
+    })),
+    modified: (data.modified || []).map((item: any) => ({
+      name: convertString(item.name),
+      description: convertString(item.description),
+      before: convertString(item.before),
+      after: convertString(item.after),
+      impact: convertString(item.impact),
+      files: (item.files || []).map(convertString)
+    })),
+    removed: (data.removed || []).map((item: any) => ({
+      name: convertString(item.name),
+      description: convertString(item.description),
+      impact: convertString(item.impact),
+      files: (item.files || []).map(convertString)
+    }))
+  };
+}
