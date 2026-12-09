@@ -7,7 +7,7 @@ export type Tree = {
   files: string[];
   shas: string[];
   children: Tree[];
-}
+};
 
 export type SimpleTree = {
   id: string;
@@ -15,7 +15,7 @@ export type SimpleTree = {
   description: string;
   files?: string[];
   children: SimpleTree[];
-}
+};
 
 export function convertToTree(data: any): Tree {
   return {
@@ -122,6 +122,11 @@ export const mergeTree = (
   };
 
   return merge(simpleTree);
+};
+
+export const traverseTree = (tree: Tree, callback: (node: Tree) => void): void => {
+  callback(tree);
+  tree.children.forEach(child => traverseTree(child, callback));
 };
 
 export type FeatureAnalysisResult = {
