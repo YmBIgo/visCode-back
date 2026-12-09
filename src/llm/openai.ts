@@ -18,7 +18,8 @@ class OpenAIClient {
     isWebSearch: boolean,
     retryCount: number = 1,
     model: string = "gpt-6-luna",
-    reasoning: "low" | "medium" | "high" | "xhigh" | "max" | undefined = undefined
+    reasoning: "low" | "medium" | "high" | "xhigh" | "max" | undefined = undefined,
+    isJSON: boolean = true,
   ): Promise<string> {
     if (retryCount > 3) {
       console.error("Max retry attempts reached");
@@ -34,7 +35,11 @@ class OpenAIClient {
         }] : [],
         reasoning: reasoning ? {effort: reasoning} :  null
       });
-      return response.output_text.replace(/```json/g, "").replace(/```python/g, "").replace(/```/g, "");
+      const r = response.output_text.replace(/```json/g, "").replace(/```python/g, "").replace(/```/g, "");
+      if (isJSON) {
+        JSON.parse(r);
+      }
+      return r;
     } catch (error) {
       console.error("Error fetching response from OpenAI:", error);
       return this.getResponse(prompt, systemPrompt, isWebSearch, retryCount + 1);

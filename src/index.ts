@@ -5,7 +5,7 @@ import { openAIClient } from "./llm/openai.js";
 import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
-const MAX_COMMITS_TO_PROCESS = 128;
+const MAX_COMMITS_TO_PROCESS = 248;
 const HISTORY_SPLIT_COUNT = 16;
 const ANALYSIS_CHUNK_SIZE = 16;
 
@@ -211,7 +211,11 @@ ${file.patch ?? "unknown"}`;
       const q1String = await openAIClient.getResponse(
         files.join("\n\n"),
         ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
-        false
+        false,
+        1,
+        "gpt-6-luna",
+        undefined,
+        true
       );
 
       analysisMap[commit.sha] = {
@@ -271,7 +275,11 @@ ${file.patch ?? "unknown"}`;
       const q1String = await openAIClient.getResponse(
         files.join("\n\n"),
         ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
-        false
+        false,
+        1,
+        "gpt-6-luna",
+        undefined,
+        true
       );
       try {
         q1 = JSON.parse(q1String);
@@ -295,7 +303,11 @@ ${JSON.stringify(q1, null, 2)}`
     const q2String = await openAIClient.getResponse(
       q2Prompt,
       GENERATE_FEATURE_TREE_PROMPT(repo),
-      false
+      false,
+      1,
+      "gpt-6-luna",
+      undefined,
+      true
     );
     let q2;
     try {
@@ -368,7 +380,9 @@ ${currentShas.join("\n")}`;
       SPLIT_FEATURE_TREE_PROMPT(repo),
       false,
       1,
-      "gpt-6.1-terra"
+      "gpt-6.1-terra",
+      undefined,
+      true
     );
 
     try {

@@ -68,12 +68,10 @@ export const mergeTree = (
   const merge = (node: SimpleTree): Tree => {
     const previous = nodeMap.get(node.id);
 
-    // 現在のコミットで新たに関連付けられたファイル
     const addedFiles = (node.files ?? []).filter(
       file => fileSet.has(file),
     );
 
-    // 既存のファイル情報を継承する
     const nextFiles = [
       ...new Set([
         ...(previous?.files ?? []),
@@ -81,9 +79,20 @@ export const mergeTree = (
       ]),
     ].sort();
 
-    const children = node.children.map(merge);
+    // 既存の子ノードを保持する
+    const childrenMap = new Map<string, Tree>(
+      (previous?.children ?? []).map(
+        child => [child.id, child],
+      ),
+    );
 
-    // 関連ファイルが現在のコミットで変更されたか
+    // 更新された子ノードをマージする
+    for (const child of node.children) {
+      childrenMap.set(child.id, merge(child));
+    }
+
+    const children = [...childrenMap.values()];
+
     const filesChanged = nextFiles.some(
       file => fileSet.has(file),
     );
@@ -91,7 +100,7 @@ export const mergeTree = (
     const childrenChanged = children.some(
       child => child.shas.includes(sha),
     );
-    // ノード自体の変更を検出する
+
     const changed =
       !previous ||
       previous.name !== node.name ||
@@ -103,7 +112,6 @@ export const mergeTree = (
       JSON.stringify(previous.children.map(c => c.id)) !==
         JSON.stringify(children.map(c => c.id));
 
-    // 既存のコミット履歴を継承する
     const shas = [
       ...new Set([
         ...(previous?.shas ?? []),
