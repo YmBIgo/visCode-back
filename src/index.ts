@@ -1,13 +1,117 @@
 import fs from "fs/promises";
 
-import { convertToFeatureAnalysisResult, convertToGroupResult, convertToSimpleTree, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
+import { convertToFeatureAnalysisResult, convertToRandomIdGroupResult, convertToSimpleTree, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
 import { openAIClient } from "./llm/openai.js";
 import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
-import { convertNumber, convertString } from "./utils/values.js";
 
-const MAX_COMMITS_TO_PROCESS = 16;
-const HISTORY_SPLIT_COUNT = 8;
+const MAX_COMMITS_TO_PROCESS = 128;
+const HISTORY_SPLIT_COUNT = 16;
+
+export const normalizeGroup = (
+  group: GroupResult,
+  shaIndexMap: Map<string, number>,
+): GroupResult => {
+  const children = Array.from(new Set(group.children));
+
+  const indices = children.map(sha => {
+    const index = shaIndexMap.get(sha);
+
+    if (index === undefined) {
+      throw new Error(`Unknown commit SHA: ${sha}`);
+    }
+
+    return index;
+  });
+
+  if (indices.length === 0) {
+    throw new Error("Group has no children");
+  }
+
+  const startIndex = Math.min(...indices);
+  const endIndex = Math.max(...indices);
+
+  if (endIndex - startIndex + 1 !== indices.length) {
+    throw new Error("Group contains non-contiguous commits");
+  }
+
+  return {
+    ...group,
+    startIndex,
+    endIndex,
+    children: children.sort(
+      (a, b) => shaIndexMap.get(a)! - shaIndexMap.get(b)!
+    )
+  };
+};
+
+export const mergeHistoryGroups = (
+  groups: GroupResult[],
+  newGroups: GroupResult[],
+  shaIndexMap: Map<string, number>,
+  currentShas: string[],
+): GroupResult[] => {
+  const latestGroup = groups.at(-1);
+  const firstGroup = newGroups[0];
+
+//   新規コミットの重複・欠落・順序を検証
+//   const outputShas = newGroups.flatMap(g => g.children);
+
+//   if (
+//     outputShas.length !== currentShas.length ||
+//     outputShas.some((sha, i) => sha !== currentShas[i])
+//   ) {
+//     // throw new Error("Invalid commit coverage");
+//     console.error("Invalid commit coverage");
+//     return groups;
+//   }
+
+  let result: GroupResult[];
+
+  // 直前のグループを拡張する場合
+  if (
+    latestGroup &&
+    firstGroup &&
+    latestGroup.name === firstGroup.name
+  ) {
+    const mergedGroup = normalizeGroup(
+      {
+        ...latestGroup,
+        name: firstGroup.name,
+        description: firstGroup.description,
+        children: [
+          ...latestGroup.children,
+          ...firstGroup.children
+        ]
+      },
+      shaIndexMap
+    );
+
+    result = [
+      ...groups.slice(0, -1),
+      mergedGroup,
+      ...newGroups.slice(1).map(
+        g => normalizeGroup(g, shaIndexMap)
+      )
+    ];
+  } else {
+    // 新規グループとして追加する場合
+    result = [
+      ...groups,
+      ...newGroups.map(
+        g => normalizeGroup(g, shaIndexMap)
+      )
+    ];
+  }
+
+  const ids = result.map(g => g.id);
+
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("Duplicate group IDs");
+  }
+
+  return result;
+};
 
 async function main(gitPath: string, owner: string, repo: string) {
   const commitHistory = (await getCommitHistory(gitPath)).reverse();
@@ -108,83 +212,90 @@ ${JSON.stringify(q1, null, 2)}`
     depth++;
   }
   let SplittedHistory = [];
-  for (let i = 0; i < history.length; i += HISTORY_SPLIT_COUNT) {
-    SplittedHistory.push(history.slice(i, i+HISTORY_SPLIT_COUNT));
-  }
+  const shaIndexMap = new Map<string, number>(
+    history.map((h, index) => [h.commit, index])
+  );
+
   let groups: GroupResult[] = [];
-  const latestGroup: GroupResult = {
-    id: crypto.randomUUID(),
-    name: "",
-    description: "",
-    startIndex: 0,
-    endIndex: 0,
-    children: []
-  };
-  for (let i = 0; i < SplittedHistory.length; i++) {
-    console.log("Processing split history group:", i);
-    const currentHistory = SplittedHistory[i];
-    // remove not included sha from currentHistory using traverseTree
-    const currentShas = currentHistory?.map(h => h.commit) ?? [];
-    let shaRemovedTrees: Tree[] = []
-    currentHistory?.forEach((ch) => {
+
+  for (
+    let i = 0;
+    i < history.length;
+    i += HISTORY_SPLIT_COUNT
+  ) {
+    console.log("Processing history:", i);
+
+    const currentHistory = history.slice(
+      i,
+      i + HISTORY_SPLIT_COUNT
+    );
+
+    const currentShas = currentHistory.map(h => h.commit);
+    const currentShaSet = new Set(currentShas);
+
+    const latestGroup = groups.at(-1) ?? null;
+
+    const fixedCurrentHistory = currentHistory.map(ch => {
       const treeCopy = structuredClone(ch.functionGraph);
-      traverseTree(treeCopy, (node) => {
-        node.shas = node.shas.filter(sha => currentShas.every(h => h === sha));
-        if (node.shas.length === 0) {
-          node.children = [];
-        }
+
+      traverseTree(treeCopy, node => {
+        node.shas = node.shas.filter(
+          sha => currentShaSet.has(sha)
+        );
+
         return node;
       });
-      shaRemovedTrees.push(treeCopy);
+
+      return {
+        ...ch,
+        functionGraph: treeCopy
+      };
     });
-    const fixedCurrentHistory = currentHistory?.map((ch, index) => ({
-      ...ch,
-      functionGraph: shaRemovedTrees[index]
-    })) ?? [];
+
     const prompt = `## 既存の最新の開発履歴グループ
 ${JSON.stringify(latestGroup, null, 2)}
+
 ## 現在のコミット履歴
 ${JSON.stringify(fixedCurrentHistory, null, 2)}
-## 結果に入れていいSha一覧
-${currentHistory?.map(h => h.commit).join("\n") ?? ""}`
+
+## 結果に入れていいSHA一覧
+${currentShas.join("\n")}`;
+
     const q3String = await openAIClient.getResponse(
       prompt,
       SPLIT_FEATURE_TREE_PROMPT(repo),
-      false
+      false,
+      1,
+      "gpt-6.1-terra"
     );
+
     try {
       const q3 = JSON.parse(q3String);
-      const q3Groups = q3.groups.map(convertToGroupResult);
-      const latestq3 = q3Groups[q3Groups.length - 1];
-      const firstq3 = q3Groups[0];
-      if (latestGroup && firstq3.name === latestGroup.name) {
-        const mergedGroup = groups.map((g) => {
-          if (g.name === firstq3.name) {
-            return {
-              ...g,
-              startIndex: Math.min(g.startIndex, firstq3.startIndex),
-              endIndex: Math.max(g.endIndex, firstq3.endIndex),
-              children: Array.from(new Set([...g.children, ...firstq3.children]))
-            };
-          }
-          return g;
-        })
-        groups = [...mergedGroup, ...q3Groups.slice(1)]
-      } else {
-        groups = [...groups, ...q3Groups];
-      }
-      latestGroup.id = convertString(latestq3.id) || crypto.randomUUID();
-      latestGroup.name = convertString(latestq3.name);
-      latestGroup.description = convertString(latestq3.description);
-      latestGroup.startIndex = convertNumber(latestq3.startIndex);
-      latestGroup.endIndex = convertNumber(latestq3.endIndex);
-      latestGroup.children = (latestq3.children || []).map(convertString);
+
+      const q3Groups: GroupResult[] =
+        q3.groups.map(convertToRandomIdGroupResult);
+
+      groups = mergeHistoryGroups(
+        groups,
+        q3Groups,
+        shaIndexMap,
+        currentShas
+      );
+
     } catch (error) {
-      console.error("Failed to parse AI response for grouping:", error);
+      console.error(
+        "Failed to process grouping:",
+        error
+      );
       return;
     }
-    console.log("Finished processing split history group:", i);
+    console.log("Finished processing history:", i);
   }
+
+  await fs.writeFile(
+    `${outputFilePath}/groups.json`,
+    JSON.stringify(groups, null, 2)
+  );
   await fs.writeFile(`${outputFilePath}/groups.json`, JSON.stringify(groups, null, 2));
   console.log("Finished processing all commits for repository:", repo);
 }

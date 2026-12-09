@@ -194,3 +194,14 @@ export function convertToGroupResult(data: any): GroupResult {
     children: (data.children || []).map(convertString)
   };
 }
+
+export function convertToRandomIdGroupResult(data: any): GroupResult {
+  return {
+    id: crypto.randomUUID(),
+    name: convertString(data.name),
+    description: convertString(data.description),
+    startIndex: convertNumber(data.startIndex),
+    endIndex: convertNumber(data.endIndex),
+    children: (data.children || []).map(convertString)
+  };
+}

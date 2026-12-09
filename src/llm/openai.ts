@@ -26,7 +26,7 @@ class OpenAIClient {
     }
     try {
       const response = await this.client.responses.create({
-        model: model, // gpt-6-sol gpt-6-terra gpt-5.6-terra
+        model: model, // gpt-6-sol gpt-6.1-terra gpt-5.6-terra
         input: prompt,
         instructions: systemPrompt,
         tools: isWebSearch ? [{
