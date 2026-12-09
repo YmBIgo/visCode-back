@@ -7,6 +7,15 @@ import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
 const MAX_COMMITS_TO_PROCESS = 128;
 const HISTORY_SPLIT_COUNT = 16;
+const ANALYSIS_CHUNK_SIZE = 16;
+
+type CommitAnalysis = {
+  files: string[];
+  fileNames: string[];
+  analysis: ReturnType<
+    typeof convertToFeatureAnalysisResult
+  >;
+};
 
 export const normalizeGroup = (
   group: GroupResult,
@@ -138,7 +147,93 @@ async function main(gitPath: string, owner: string, repo: string) {
   };
   let depth = 0;
   let history: {commit: string, functionGraph: Tree}[] = [];
-  console.log("Start processing commits for repository:", repo)
+  const analysisMap: Record<
+    string,
+    CommitAnalysis
+  > = {};
+
+  const targetCommits = commitHistory.slice(
+    0,
+    MAX_COMMITS_TO_PROCESS
+  );
+
+  const commitHistoryChunk = [];
+
+  for (
+    let i = 0;
+    i < targetCommits.length;
+    i += ANALYSIS_CHUNK_SIZE
+  ) {
+    commitHistoryChunk.push(
+      targetCommits.slice(i, i + ANALYSIS_CHUNK_SIZE)
+    );
+  }
+
+  for (const [chunkIndex, commitChunk] of
+    commitHistoryChunk.entries()) {
+    await Promise.all(
+      commitChunk.map(async (commit, index) => {
+        const commitIndex =
+          chunkIndex * ANALYSIS_CHUNK_SIZE + index;
+      if (!commit?.sha) {
+        throw new Error("Invalid commit");
+      }
+
+      // 機能状態木が生成済みならq1も不要
+      try {
+        await fs.access(
+          `${outputFilePath}/functionGraph_${commitIndex}.json`
+        );
+        return;
+      } catch {
+        // 未生成の場合は分析を実行
+      }
+
+      const commitContent = await getOneCommit(
+        owner,
+        repo,
+        commit.sha
+      );
+
+      const files = commitContent.files.map(
+        (file: any) => {
+          return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
+${file.patch ?? "unknown"}`;
+        }
+      );
+
+      console.log(
+        "Start Analysis:",
+        commitIndex,
+        commit.sha
+      );
+
+      const q1String = await openAIClient.getResponse(
+        files.join("\n\n"),
+        ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
+        false
+      );
+
+      analysisMap[commit.sha] = {
+        files,
+        fileNames: Array.from(
+            new Set(
+            commitContent.files
+                .map((file: any) => file.filename as string)
+                .filter(Boolean)
+            )
+        ),
+        analysis: convertToFeatureAnalysisResult(
+            JSON.parse(q1String)
+        )
+      }
+
+      console.log(
+        "Finished Analysis:",
+        commitIndex
+      );
+    }));
+  }
   for (const commit of commitHistory.slice(0, MAX_COMMITS_TO_PROCESS)) {
     if (!commit || !commit.sha) {
       console.error("Invalid commit found");
@@ -158,29 +253,37 @@ async function main(gitPath: string, owner: string, repo: string) {
     } catch (error) {
       console.error("File not exists. Continue normal search...");
     }
-    const commitContent = await getOneCommit(owner, repo, commit.sha);
-    const files = commitContent.files.map((file: any) => {
-      return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
-${file.patch ?? "unknown"}`;
-    });
-    const fileNames = Array.from(
-      new Set(
-        commitContent.files.map((file: any) => file.filename as string).filter(Boolean)
-      )
-    ) as string[];
-    console.log("Start Analysis for commit:", commit.sha, "at depth:", depth)
-    const q1String = await openAIClient.getResponse(
-      files.join("\n\n"),
-      ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
-      false
-    );
+    let files;
+    let fileNames: string[] = [];
     let q1;
-    try {
-      q1 = JSON.parse(q1String);
-      q1 = convertToFeatureAnalysisResult(q1);
-    } catch (error) {
-      console.error("Failed to parse AI response:", error);
-      return;
+      if (!analysisMap[commit.sha] && !analysisMap[commit.sha]?.analysis) {
+        const commitContent = await getOneCommit(owner, repo, commit.sha);
+        files = commitContent.files.map((file: any) => {
+          return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
+${file.patch ?? "unknown"}`;
+        });
+        fileNames = Array.from(
+          new Set(
+          commitContent.files.map((file: any) => file.filename as string).filter(Boolean)
+        )
+        ) as string[];
+      console.log("Start Analysis for commit:", commit.sha, "at depth:", depth)
+      const q1String = await openAIClient.getResponse(
+        files.join("\n\n"),
+        ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
+        false
+      );
+      try {
+        q1 = JSON.parse(q1String);
+        q1 = convertToFeatureAnalysisResult(q1);
+      } catch (error) {
+        console.error("Failed to parse AI response:", error);
+        return;
+      }
+    } else {
+      files = analysisMap[commit.sha]?.files || [];
+      fileNames = analysisMap[commit.sha]?.fileNames || [];
+      q1 = analysisMap[commit.sha]?.analysis;
     }
     console.log("Start Feature Tree Generation for commit:", commit.sha, "at depth:", depth);
     const q2Prompt = `## コード
@@ -211,7 +314,6 @@ ${JSON.stringify(q1, null, 2)}`
     await fs.writeFile(`${outputFilePath}/functionGraph_${depth}.json`, JSON.stringify(functionGraph, null, 2));
     depth++;
   }
-  let SplittedHistory = [];
   const shaIndexMap = new Map<string, number>(
     history.map((h, index) => [h.commit, index])
   );
@@ -293,10 +395,9 @@ ${currentShas.join("\n")}`;
   }
 
   await fs.writeFile(
-    `${outputFilePath}/groups.json`,
+    `${outputFilePath}/groups_${now}.json`,
     JSON.stringify(groups, null, 2)
   );
-  await fs.writeFile(`${outputFilePath}/groups.json`, JSON.stringify(groups, null, 2));
   console.log("Finished processing all commits for repository:", repo);
 }
 
