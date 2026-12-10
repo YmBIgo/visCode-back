@@ -21,7 +21,7 @@ class OpenAIClient {
     reasoning: "low" | "medium" | "high" | "xhigh" | "max" | undefined = undefined,
     isJSON: boolean = true,
   ): Promise<string> {
-    if (retryCount > 3) {
+    if (retryCount > 5) {
       console.error("Max retry attempts reached");
       return "{}";
     }

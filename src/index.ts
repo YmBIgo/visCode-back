@@ -5,7 +5,7 @@ import { openAIClient } from "./llm/openai.js";
 import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
-const MAX_COMMITS_TO_PROCESS = 248;
+const MAX_COMMITS_TO_PROCESS = 128;
 const HISTORY_SPLIT_COUNT = 16;
 const ANALYSIS_CHUNK_SIZE = 16;
 
@@ -129,8 +129,8 @@ async function main(gitPath: string, owner: string, repo: string) {
     return;
   }
   const now = Date.now();
-  const outputFilePath = `data/${repo}/1796751264138`
-//   const outputFilePath = `data/${repo}/${now}`
+  // const outputFilePath = `data/${repo}/1796751264138`
+  const outputFilePath = `data/${repo}/${now}`
   try {
     await fs.mkdir(outputFilePath, { recursive: true });
   } catch (error) {
@@ -306,7 +306,7 @@ ${JSON.stringify(q1, null, 2)}`
       false,
       1,
       "gpt-6-luna",
-      undefined,
+      "medium",
       true
     );
     let q2;

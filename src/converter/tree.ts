@@ -55,6 +55,7 @@ export const mergeTree = (
 ): Tree => {
   const fileSet = new Set(files);
   const nodeMap = new Map<string, Tree>();
+  const visited = new Set<string>();
 
   const indexTree = (tree: Tree): void => {
     nodeMap.set(tree.id, tree);
@@ -65,7 +66,15 @@ export const mergeTree = (
     indexTree(currentTree);
   }
 
-  const merge = (node: SimpleTree): Tree => {
+  const merge = (node: SimpleTree): Tree | null => {
+    // 木全体でのID重複を検知する
+    if (visited.has(node.id)) {
+      console.warn(`Duplicate node ID: ${node.id}`);
+      return null;
+    }
+
+    visited.add(node.id);
+
     const previous = nodeMap.get(node.id);
 
     const addedFiles = (node.files ?? []).filter(
@@ -79,26 +88,16 @@ export const mergeTree = (
       ]),
     ].sort();
 
-    // 既存の子ノードを保持する
-    const childrenMap = new Map<string, Tree>(
-      (previous?.children ?? []).map(
-        child => [child.id, child],
-      ),
-    );
-
-    // 更新された子ノードをマージする
-    for (const child of node.children) {
-      childrenMap.set(child.id, merge(child));
-    }
-
-    const children = [...childrenMap.values()];
+    // simpleTreeの階層構造を正とする
+    const children = node.children.map(merge)
+      .filter((child): child is Tree => child !== null);
 
     const filesChanged = nextFiles.some(
       file => fileSet.has(file),
     );
 
     const childrenChanged = children.some(
-      child => child.shas.includes(sha),
+      child => child?.shas.includes(sha),
     );
 
     const changed =
@@ -110,7 +109,7 @@ export const mergeTree = (
       JSON.stringify([...previous.files].sort()) !==
         JSON.stringify(nextFiles) ||
       JSON.stringify(previous.children.map(c => c.id)) !==
-        JSON.stringify(children.map(c => c.id));
+        JSON.stringify(children.map(c => c?.id));
 
     const shas = [
       ...new Set([
@@ -125,12 +124,98 @@ export const mergeTree = (
       description: node.description,
       files: nextFiles,
       shas,
-      children,
+      children
     };
   };
 
-  return merge(simpleTree);
+  return merge(simpleTree)! || currentTree;
 };
+
+// 旧バージョンのmergeTree関数
+// export const mergeTree = (
+//   simpleTree: SimpleTree,
+//   currentTree: Tree | null,
+//   files: string[],
+//   sha: string,
+// ): Tree => {
+//   const fileSet = new Set(files);
+//   const nodeMap = new Map<string, Tree>();
+
+//   const indexTree = (tree: Tree): void => {
+//     nodeMap.set(tree.id, tree);
+//     tree.children.forEach(indexTree);
+//   };
+
+//   if (currentTree) {
+//     indexTree(currentTree);
+//   }
+
+//   const merge = (node: SimpleTree): Tree => {
+//     const previous = nodeMap.get(node.id);
+
+//     const addedFiles = (node.files ?? []).filter(
+//       file => fileSet.has(file),
+//     );
+
+//     const nextFiles = [
+//       ...new Set([
+//         ...(previous?.files ?? []),
+//         ...addedFiles,
+//       ]),
+//     ].sort();
+
+//     // 既存の子ノードを保持する
+//     const childrenMap = new Map<string, Tree>(
+//       (previous?.children ?? []).map(
+//         child => [child.id, child],
+//       ),
+//     );
+
+//     // 更新された子ノードをマージする
+//     for (const child of node.children) {
+//       childrenMap.set(child.id, merge(child));
+//     }
+
+//     const children = [...childrenMap.values()];
+
+//     const filesChanged = nextFiles.some(
+//       file => fileSet.has(file),
+//     );
+
+//     const childrenChanged = children.some(
+//       child => child.shas.includes(sha),
+//     );
+
+//     const changed =
+//       !previous ||
+//       previous.name !== node.name ||
+//       previous.description !== node.description ||
+//       filesChanged ||
+//       childrenChanged ||
+//       JSON.stringify([...previous.files].sort()) !==
+//         JSON.stringify(nextFiles) ||
+//       JSON.stringify(previous.children.map(c => c.id)) !==
+//         JSON.stringify(children.map(c => c.id));
+
+//     const shas = [
+//       ...new Set([
+//         ...(previous?.shas ?? []),
+//         ...(changed ? [sha] : []),
+//       ]),
+//     ];
+
+//     return {
+//       id: node.id,
+//       name: node.name,
+//       description: node.description,
+//       files: nextFiles,
+//       shas,
+//       children,
+//     };
+//   };
+
+//   return merge(simpleTree);
+// };
 
 export const traverseTree = (tree: Tree, callback: (node: Tree) => void): void => {
   callback(tree);
