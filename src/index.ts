@@ -5,7 +5,7 @@ import { openAIClient } from "./llm/openai.js";
 import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
-const MAX_COMMITS_TO_PROCESS = 128;
+const MAX_COMMITS_TO_PROCESS = 180;
 const HISTORY_SPLIT_COUNT = 16;
 const ANALYSIS_CHUNK_SIZE = 16;
 
@@ -63,17 +63,17 @@ export const mergeHistoryGroups = (
   const latestGroup = groups.at(-1);
   const firstGroup = newGroups[0];
 
-//   新規コミットの重複・欠落・順序を検証
-//   const outputShas = newGroups.flatMap(g => g.children);
+  //   新規コミットの重複・欠落・順序を検証
+  //   const outputShas = newGroups.flatMap(g => g.children);
 
-//   if (
-//     outputShas.length !== currentShas.length ||
-//     outputShas.some((sha, i) => sha !== currentShas[i])
-//   ) {
-//     // throw new Error("Invalid commit coverage");
-//     console.error("Invalid commit coverage");
-//     return groups;
-//   }
+  //   if (
+  //     outputShas.length !== currentShas.length ||
+  //     outputShas.some((sha, i) => sha !== currentShas[i])
+  //   ) {
+  //     // throw new Error("Invalid commit coverage");
+  //     console.error("Invalid commit coverage");
+  //     return groups;
+  //   }
 
   let result: GroupResult[];
 
@@ -129,8 +129,8 @@ async function main(gitPath: string, owner: string, repo: string) {
     return;
   }
   const now = Date.now();
-  // const outputFilePath = `data/${repo}/1796751264138`
-  const outputFilePath = `data/${repo}/${now}`
+  const outputFilePath = `data/${repo}/1796899870245`
+  // const outputFilePath = `data/${repo}/${now}`
   try {
     await fs.mkdir(outputFilePath, { recursive: true });
   } catch (error) {
@@ -146,7 +146,7 @@ async function main(gitPath: string, owner: string, repo: string) {
     children: []
   };
   let depth = 0;
-  let history: {commit: string, functionGraph: Tree}[] = [];
+  let history: { commit: string, functionGraph: Tree }[] = [];
   const analysisMap: Record<
     string,
     CommitAnalysis
@@ -175,68 +175,68 @@ async function main(gitPath: string, owner: string, repo: string) {
       commitChunk.map(async (commit, index) => {
         const commitIndex =
           chunkIndex * ANALYSIS_CHUNK_SIZE + index;
-      if (!commit?.sha) {
-        throw new Error("Invalid commit");
-      }
-
-      // 機能状態木が生成済みならq1も不要
-      try {
-        await fs.access(
-          `${outputFilePath}/functionGraph_${commitIndex}.json`
-        );
-        return;
-      } catch {
-        // 未生成の場合は分析を実行
-      }
-
-      const commitContent = await getOneCommit(
-        owner,
-        repo,
-        commit.sha
-      );
-
-      const files = commitContent.files.map(
-        (file: any) => {
-          return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
-${file.patch ?? "unknown"}`;
+        if (!commit?.sha) {
+          throw new Error("Invalid commit");
         }
-      );
 
-      console.log(
-        "Start Analysis:",
-        commitIndex,
-        commit.sha
-      );
+        // 機能状態木が生成済みならq1も不要
+        try {
+          await fs.access(
+            `${outputFilePath}/functionGraph_${commitIndex}.json`
+          );
+          return;
+        } catch {
+          // 未生成の場合は分析を実行
+        }
 
-      const q1String = await openAIClient.getResponse(
-        files.join("\n\n"),
-        ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
-        false,
-        1,
-        "gpt-6-luna",
-        undefined,
-        true
-      );
+        const commitContent = await getOneCommit(
+          owner,
+          repo,
+          commit.sha
+        );
 
-      analysisMap[commit.sha] = {
-        files,
-        fileNames: Array.from(
+        const files = commitContent.files.map(
+          (file: any) => {
+            return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
+${file.patch ?? "unknown"}`;
+          }
+        );
+
+        console.log(
+          "Start Analysis:",
+          commitIndex,
+          commit.sha
+        );
+
+        const q1String = await openAIClient.getResponse(
+          files.join("\n\n"),
+          ANALYZE_FEATURE_BY_CODE_PROMPT(repo),
+          false,
+          1,
+          "gpt-6-luna",
+          undefined,
+          true
+        );
+
+        analysisMap[commit.sha] = {
+          files,
+          fileNames: Array.from(
             new Set(
-            commitContent.files
+              commitContent.files
                 .map((file: any) => file.filename as string)
                 .filter(Boolean)
             )
-        ),
-        analysis: convertToFeatureAnalysisResult(
+          ),
+          analysis: convertToFeatureAnalysisResult(
             JSON.parse(q1String)
-        )
-      }
+          )
+        }
 
-      console.log(
-        "Finished Analysis:",
-        commitIndex
-      );
-    }));
+        console.log(
+          "Finished Analysis:",
+          commitIndex
+        );
+      }));
   }
   for (const commit of commitHistory.slice(0, MAX_COMMITS_TO_PROCESS)) {
     if (!commit || !commit.sha) {
@@ -245,7 +245,7 @@ ${file.patch ?? "unknown"}`;
     }
     try {
       await fs.access(`${outputFilePath}/functionGraph_${depth}.json`);
-      console.log("File exists. Skipping processing for this commit.", depth); 
+      console.log("File exists. Skipping processing for this commit.", depth);
       const currentTree = JSON.parse(await fs.readFile(`${outputFilePath}/functionGraph_${depth}.json`, "utf-8"));
       functionGraph = currentTree;
       history.push({
@@ -260,17 +260,17 @@ ${file.patch ?? "unknown"}`;
     let files;
     let fileNames: string[] = [];
     let q1;
-      if (!analysisMap[commit.sha] && !analysisMap[commit.sha]?.analysis) {
-        const commitContent = await getOneCommit(owner, repo, commit.sha);
-        files = commitContent.files.map((file: any) => {
-          return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
+    if (!analysisMap[commit.sha] && !analysisMap[commit.sha]?.analysis) {
+      const commitContent = await getOneCommit(owner, repo, commit.sha);
+      files = commitContent.files.map((file: any) => {
+        return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
 ${file.patch ?? "unknown"}`;
-        });
-        fileNames = Array.from(
-          new Set(
+      });
+      fileNames = Array.from(
+        new Set(
           commitContent.files.map((file: any) => file.filename as string).filter(Boolean)
         )
-        ) as string[];
+      ) as string[];
       console.log("Start Analysis for commit:", commit.sha, "at depth:", depth)
       const q1String = await openAIClient.getResponse(
         files.join("\n\n"),
@@ -294,29 +294,61 @@ ${file.patch ?? "unknown"}`;
       q1 = analysisMap[commit.sha]?.analysis;
     }
     console.log("Start Feature Tree Generation for commit:", commit.sha, "at depth:", depth);
-    const q2Prompt = `## コード
-${files.join("\n\n")}
-## 現在の機能状態木
-${JSON.stringify(convertToSimpleTree(functionGraph), null, 2)}
-## コードの変更機能分析結果
-${JSON.stringify(q1, null, 2)}`
-    const q2String = await openAIClient.getResponse(
-      q2Prompt,
-      GENERATE_FEATURE_TREE_PROMPT(repo),
-      false,
-      1,
-      "gpt-6-luna",
-      "medium",
-      true
-    );
-    let q2;
-    try {
-      q2 = JSON.parse(q2String);
-      q2 = convertToSimpleTree(q2);
-      functionGraph = mergeTree(q2, functionGraph, fileNames, commit.sha);
-    } catch (error) {
-      console.error("Failed to parse AI response for feature tree:", error);
-      return;
+    const MAX_RETRIES = 10;
+    const basePrompt = `## コード
+    ${files.join("\n\n")}
+
+    ## 現在の機能状態木
+    ${JSON.stringify(convertToSimpleTree(functionGraph), null, 2)}
+
+    ## コードの変更機能分析結果
+    ${JSON.stringify(q1, null, 2)}`;
+    let previousError = "";
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      try {
+        const q2Prompt = previousError
+          ? `${basePrompt}
+
+    ## 前回の生成エラー
+    ${previousError}
+
+    上記のエラーを解消して、機能状態木を再生成してください。`
+          : basePrompt;
+
+        const q2String = await openAIClient.getResponse(
+          q2Prompt,
+          GENERATE_FEATURE_TREE_PROMPT(repo),
+          false,
+          1,
+          "gpt-6-luna",
+          "medium",
+          true
+        );
+        const q2 = convertToSimpleTree(
+          JSON.parse(q2String)
+        );
+        functionGraph = mergeTree(
+          q2,
+          functionGraph,
+          fileNames,
+          commit.sha
+        );
+        break;
+      } catch (error) {
+        previousError =
+          error instanceof Error
+            ? error.message
+            : String(error);
+        console.error(
+          `Feature tree generation failed (${attempt + 1}/${MAX_RETRIES}):`,
+          previousError
+        );
+        if (attempt === MAX_RETRIES - 1) {
+          throw new Error(
+            `Failed to generate feature tree for ${commit.sha}: ${previousError}`
+          );
+        }
+      }
     }
     console.log("Finished processing commit:", commit.sha, "at depth:", depth);
     history.push({

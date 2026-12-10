@@ -66,11 +66,10 @@ export const mergeTree = (
     indexTree(currentTree);
   }
 
-  const merge = (node: SimpleTree): Tree | null => {
+  const merge = (node: SimpleTree): Tree => {
     // 木全体でのID重複を検知する
     if (visited.has(node.id)) {
-      console.warn(`Duplicate node ID: ${node.id}`);
-      return null;
+      throw new Error(`Duplicate node ID: ${node.id}`);
     }
 
     visited.add(node.id);
@@ -128,7 +127,21 @@ export const mergeTree = (
     };
   };
 
-  return merge(simpleTree)! || currentTree;
+  const result = merge(simpleTree);
+  const deletedNodes = [...nodeMap.values()].filter(
+    node => !visited.has(node.id),
+  );
+  if (deletedNodes.length > 0) {
+    throw new Error(
+      `Existing nodes disappeared: ${JSON.stringify(
+        deletedNodes.map(node => ({
+          id: node.id,
+          name: node.name,
+        }))
+      )}`
+    );
+  }
+  return result;
 };
 
 // 旧バージョンのmergeTree関数
