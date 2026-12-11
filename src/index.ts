@@ -1,11 +1,11 @@
 import fs from "fs/promises";
 
-import { convertToFeatureAnalysisResult, convertToRandomIdGroupResult, convertToSimpleTree, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
+import { convertToFeatureAnalysisResult, convertToRandomIdGroupResult, convertToSimpleTree, convertToTreePatch, generateTreeByOperation, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
 import { openAIClient } from "./llm/openai.js";
-import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
+import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PATCH_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
-const MAX_COMMITS_TO_PROCESS = 180;
+const MAX_COMMITS_TO_PROCESS = 256;
 const HISTORY_SPLIT_COUNT = 16;
 const ANALYSIS_CHUNK_SIZE = 16;
 
@@ -129,8 +129,8 @@ async function main(gitPath: string, owner: string, repo: string) {
     return;
   }
   const now = Date.now();
-  const outputFilePath = `data/${repo}/1796899870245`
-  // const outputFilePath = `data/${repo}/${now}`
+  // const outputFilePath = `data/${repo}/1796985818947`
+  const outputFilePath = `data/${repo}/${now}`
   try {
     await fs.mkdir(outputFilePath, { recursive: true });
   } catch (error) {
@@ -197,7 +197,8 @@ async function main(gitPath: string, owner: string, repo: string) {
 
         const files = commitContent.files.map(
           (file: any) => {
-            return `<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
+            return `[${commit.sha}]
+<${file.status ?? "unknown"}> ${file.filename ?? "unknown"}
 ${file.patch ?? "unknown"}`;
           }
         );
@@ -294,62 +295,103 @@ ${file.patch ?? "unknown"}`;
       q1 = analysisMap[commit.sha]?.analysis;
     }
     console.log("Start Feature Tree Generation for commit:", commit.sha, "at depth:", depth);
+    // GENERATE_FEATURE_TREE_PATCH_PROMPTを使った機能状態木の変更操作生成にする
     const MAX_RETRIES = 10;
     const basePrompt = `## コード
     ${files.join("\n\n")}
+## 現在のファイル一覧
+${fileNames.join("\n")}
 
-    ## 現在の機能状態木
-    ${JSON.stringify(convertToSimpleTree(functionGraph), null, 2)}
+## 現在の機能状態木
+${JSON.stringify(convertToSimpleTree(functionGraph), null, 2)}
 
-    ## コードの変更機能分析結果
-    ${JSON.stringify(q1, null, 2)}`;
-    let previousError = "";
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-      try {
-        const q2Prompt = previousError
-          ? `${basePrompt}
-
-    ## 前回の生成エラー
-    ${previousError}
-
-    上記のエラーを解消して、機能状態木を再生成してください。`
-          : basePrompt;
-
-        const q2String = await openAIClient.getResponse(
-          q2Prompt,
-          GENERATE_FEATURE_TREE_PROMPT(repo),
-          false,
-          1,
-          "gpt-6-luna",
-          "medium",
-          true
+## コードの変更機能分析結果
+${JSON.stringify(q1, null, 2)}`;
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    try {
+      const q2Prompt = basePrompt;
+      const q2String = await openAIClient.getResponse(
+        q2Prompt,
+        GENERATE_FEATURE_TREE_PATCH_PROMPT(repo),
+        false,
+        1,
+        "gpt-6-luna",
+        undefined,
+        true
+      );
+      const operations = convertToTreePatch(JSON.parse(q2String));
+      functionGraph = generateTreeByOperation(functionGraph, operations);
+      break;
+    } catch (error) {
+      console.error(
+        `Feature tree generation failed (${attempt + 1}/${MAX_RETRIES}):`,
+        error
+      );
+      if (attempt === MAX_RETRIES - 1) {
+        throw new Error(
+          `Failed to generate feature tree for ${commit.sha}: ${error}`
         );
-        const q2 = convertToSimpleTree(
-          JSON.parse(q2String)
-        );
-        functionGraph = mergeTree(
-          q2,
-          functionGraph,
-          fileNames,
-          commit.sha
-        );
-        break;
-      } catch (error) {
-        previousError =
-          error instanceof Error
-            ? error.message
-            : String(error);
-        console.error(
-          `Feature tree generation failed (${attempt + 1}/${MAX_RETRIES}):`,
-          previousError
-        );
-        if (attempt === MAX_RETRIES - 1) {
-          throw new Error(
-            `Failed to generate feature tree for ${commit.sha}: ${previousError}`
-          );
-        }
       }
     }
+  }
+
+    // 旧バージョン：いちいちLLMで状態木を再生成していた...
+    // const MAX_RETRIES = 10;
+    // const basePrompt = `## コード
+    // ${files.join("\n\n")}
+
+    // ## 現在の機能状態木
+    // ${JSON.stringify(convertToSimpleTree(functionGraph), null, 2)}
+
+    // ## コードの変更機能分析結果
+    // ${JSON.stringify(q1, null, 2)}`;
+    // let previousError = "";
+    // for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    //   try {
+    //     const q2Prompt = previousError
+    //       ? `${basePrompt}
+
+    // ## 前回の生成エラー
+    // ${previousError}
+
+    // 上記のエラーを解消して、機能状態木を再生成してください。`
+    //       : basePrompt;
+
+    //     const q2String = await openAIClient.getResponse(
+    //       q2Prompt,
+    //       GENERATE_FEATURE_TREE_PROMPT(repo),
+    //       false,
+    //       1,
+    //       "gpt-6-luna",
+    //       "medium",
+    //       true
+    //     );
+    //     const q2 = convertToSimpleTree(
+    //       JSON.parse(q2String)
+    //     );
+    //     functionGraph = mergeTree(
+    //       q2,
+    //       functionGraph,
+    //       fileNames,
+    //       commit.sha
+    //     );
+    //     break;
+    //   } catch (error) {
+    //     previousError =
+    //       error instanceof Error
+    //         ? error.message
+    //         : String(error);
+    //     console.error(
+    //       `Feature tree generation failed (${attempt + 1}/${MAX_RETRIES}):`,
+    //       previousError
+    //     );
+    //     if (attempt === MAX_RETRIES - 1) {
+    //       throw new Error(
+    //         `Failed to generate feature tree for ${commit.sha}: ${previousError}`
+    //       );
+    //     }
+    //   }
+    // }
     console.log("Finished processing commit:", commit.sha, "at depth:", depth);
     history.push({
       commit: commit.sha,

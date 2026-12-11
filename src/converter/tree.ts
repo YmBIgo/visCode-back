@@ -47,6 +47,135 @@ export function convertToSimpleTreeWithoutFiles(data: any): SimpleTree {
   };
 }
 
+export type TreePatchOperation =
+  | {
+      type: "add";
+      parentId: string;
+      node: Omit<Tree, "children">;
+    }
+  | {
+      type: "update";
+      id: string;
+      changes: {
+        name?: string;
+        description?: string;
+        files?: string[];
+        shas: string[];
+      };
+    };
+
+export type TreePatch = {
+  operations: TreePatchOperation[];
+};
+
+export const convertToTreePatch = (data: any): TreePatch => {
+  return {
+    operations: (data.operations || []).map((op: any) => {
+      if (op.type === "add") {
+        return {
+          type: "add",
+          parentId: convertString(op.parentId),
+          node: {
+            id: convertString(op.node.id) || crypto.randomUUID(),
+            name: convertString(op.node.name),
+            description: convertString(op.node.description),
+            files: (op.node.files || []).map(convertString),
+            shas: (op.node.shas || []).map(convertString)
+          }
+        };
+      } else if (op.type === "update") {
+        return {
+          type: "update",
+          id: convertString(op.id),
+          changes: {
+            name: op.changes.name ? convertString(op.changes.name) : undefined,
+            description: op.changes.description ? convertString(op.changes.description) : undefined,
+            files: (op.changes.files || []).map(convertString),
+            shas: (op.changes.shas || []).map(convertString)
+          }
+        };
+      }
+      return null
+    }).filter(Boolean)
+  };
+};
+
+export const generateTreeByOperation = (
+  currentTree: Tree | null,
+  operations: TreePatch,
+): Tree => {
+  if (!currentTree) {
+    throw new Error("Current tree is null");
+  }
+
+  const nextTree = structuredClone(currentTree);
+  const nodeMap = new Map<string, Tree>();
+
+  traverseTree(nextTree, (node) => {
+    if (nodeMap.has(node.id)) {
+      throw new Error(`Duplicate node ID: ${node.id}`);
+    }
+
+    nodeMap.set(node.id, node);
+  });
+
+  for (const op of operations.operations) {
+    if (op.type === "add") {
+      const parent = nodeMap.get(op.parentId);
+
+      if (!parent) {
+        throw new Error(`Parent not found: ${op.parentId}`);
+      }
+
+      if (nodeMap.has(op.node.id)) {
+        throw new Error(`Duplicate node ID: ${op.node.id}`);
+      }
+
+      const newNode: Tree = {
+        id: op.node.id,
+        name: op.node.name,
+        description: op.node.description,
+        files: [...new Set(op.node.files)],
+        shas: [...new Set(op.node.shas)],
+        children: [],
+      };
+
+      parent.children.push(newNode);
+      nodeMap.set(newNode.id, newNode);
+
+    } else if (op.type === "update") {
+      const node = nodeMap.get(op.id);
+
+      if (!node) {
+        throw new Error(`Node not found: ${op.id}`);
+      }
+
+      if (op.changes.name !== undefined) {
+        node.name = op.changes.name;
+      }
+
+      if (op.changes.description !== undefined) {
+        node.description = op.changes.description;
+      }
+
+      if (op.changes.files !== undefined) {
+        node.files = [...new Set(op.changes.files)];
+      }
+
+      if (op.changes.shas !== undefined) {
+        node.shas = [
+          ...new Set([
+            ...node.shas,
+            ...op.changes.shas,
+          ]),
+        ];
+      }
+    }
+  }
+
+  return nextTree;
+};
+
 export const mergeTree = (
   simpleTree: SimpleTree,
   currentTree: Tree | null,
