@@ -1,5 +1,104 @@
 import { convertNumber, convertString } from "../utils/values.js";
 
+export type TreeDiff = {
+  id: string;
+  type: "added" | "modified";
+  path: string[];
+  name: string;
+  description: string;
+  files: string[];
+};
+
+export const getTreeDiff = (
+  previousTree: Tree | null,
+  currentTree: Tree,
+): TreeDiff[] => {
+  const previousMap = new Map<
+    string,
+    {
+      node: Tree;
+      parentId: string | null;
+    }
+  >();
+
+  const diffs: TreeDiff[] = [];
+
+  // 旧TreeをIDでインデックス化
+  const indexTree = (
+    node: Tree,
+    parentId: string | null,
+  ): void => {
+    previousMap.set(node.id, { node, parentId });
+
+    node.children.forEach(child =>
+      indexTree(child, node.id),
+    );
+  };
+
+  if (previousTree) {
+    indexTree(previousTree, null);
+  }
+
+  // 配列の順序を無視して比較
+  const isSameFiles = (
+    a: string[],
+    b: string[],
+  ): boolean => {
+    const aSet = new Set(a);
+    const bSet = new Set(b);
+
+    return (
+      aSet.size === bSet.size &&
+      [...aSet].every(file => bSet.has(file))
+    );
+  };
+
+  // 新Treeを走査して差分を取得
+  const traverse = (
+    node: Tree,
+    parentId: string | null,
+    path: string[],
+  ): void => {
+    const previous = previousMap.get(node.id);
+
+    const diff = {
+      id: node.id,
+      path,
+      name: node.name,
+      description: node.description,
+      files: node.files,
+    };
+
+    if (!previous) {
+      diffs.push({
+        ...diff,
+        type: "added",
+      });
+    } else {
+      const isModified =
+        previous.node.name !== node.name ||
+        previous.node.description !== node.description ||
+        previous.parentId !== parentId ||
+        !isSameFiles(previous.node.files, node.files);
+
+      if (isModified) {
+        diffs.push({
+          ...diff,
+          type: "modified",
+        });
+      }
+    }
+
+    node.children.forEach(child =>
+      traverse(child, node.id, [...path, node.name]),
+    );
+  };
+
+  traverse(currentTree, null, []);
+
+  return diffs;
+};
+
 export type Tree = {
   id: string;
   name: string;

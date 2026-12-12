@@ -1,11 +1,11 @@
 import fs from "fs/promises";
 
-import { convertToFeatureAnalysisResult, convertToRandomIdGroupResult, convertToSimpleTree, convertToTreePatch, generateTreeByOperation, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
+import { convertToFeatureAnalysisResult, convertToRandomIdGroupResult, convertToSimpleTree, convertToTreePatch, generateTreeByOperation, getTreeDiff, mergeTree, traverseTree, type GroupResult, type Tree } from "./converter/tree.js";
 import { openAIClient } from "./llm/openai.js";
-import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PATCH_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
+import { ANALYZE_FEATURE_BY_CODE_PROMPT, GENERATE_FEATURE_TREE_PATCH_PROMPT, GENERATE_FEATURE_TREE_PROMPT, SPLIT_FEATURE_TREE_2_PROMPT, SPLIT_FEATURE_TREE_PROMPT } from "./prompt/tree.js";
 import { getCommitHistory, getOneCommit } from "./utils/process.js";
 
-const MAX_COMMITS_TO_PROCESS = 256;
+const MAX_COMMITS_TO_PROCESS = 1099;
 const HISTORY_SPLIT_COUNT = 16;
 const ANALYSIS_CHUNK_SIZE = 16;
 
@@ -129,8 +129,8 @@ async function main(gitPath: string, owner: string, repo: string) {
     return;
   }
   const now = Date.now();
-  // const outputFilePath = `data/${repo}/1796985818947`
-  const outputFilePath = `data/${repo}/${now}`
+  const outputFilePath = `data/${repo}/1796990797580`
+  // const outputFilePath = `data/${repo}/${now}`
   try {
     await fs.mkdir(outputFilePath, { recursive: true });
   } catch (error) {
@@ -413,30 +413,37 @@ ${JSON.stringify(q1, null, 2)}`;
   ) {
     console.log("Processing history:", i);
 
+    let prevHistory = history.slice(
+      i - 1,
+      i
+    )[0];
     const currentHistory = history.slice(
       i,
       i + HISTORY_SPLIT_COUNT
     );
 
     const currentShas = currentHistory.map(h => h.commit);
-    const currentShaSet = new Set(currentShas);
 
     const latestGroup = groups.at(-1) ?? null;
 
     const fixedCurrentHistory = currentHistory.map(ch => {
       const treeCopy = structuredClone(ch.functionGraph);
-
-      traverseTree(treeCopy, node => {
-        node.shas = node.shas.filter(
-          sha => currentShaSet.has(sha)
-        );
-
-        return node;
-      });
-
+      if (!prevHistory) {
+        console.log("No previous history for commit", ch.commit);
+        return {
+          commit: ch.commit,
+          treeDiff: []
+        };
+      }
+      const diff = getTreeDiff(
+        prevHistory?.functionGraph ?? null,
+        treeCopy
+      );
+      console.log("Tree diff for commit", ch.commit);
+      prevHistory = ch;
       return {
-        ...ch,
-        functionGraph: treeCopy
+        commit: ch.commit,
+        treeDiff: diff
       };
     });
 
@@ -451,7 +458,7 @@ ${currentShas.join("\n")}`;
 
     const q3String = await openAIClient.getResponse(
       prompt,
-      SPLIT_FEATURE_TREE_PROMPT(repo),
+      SPLIT_FEATURE_TREE_2_PROMPT(repo),
       false,
       1,
       "gpt-6.1-terra",
